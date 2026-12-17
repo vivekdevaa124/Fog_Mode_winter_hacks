@@ -26,5 +26,5 @@ Everything maps directly to serverless AWS Free Tier services in `template.yaml`
 
 ## AI Tools & Open Data Credits
 
-- **DataMeet Railways** (`github.com/datameet/railways`): community-maintained open dataset used for the ~9,000-station and ~5,200-train Indian Railways autocomplete index.
+- **DataMeet Railways** (`github.com/datameet/railways`), **IamYVJ/Indian_Railway_Stations_JSON**, and **SyaamantakDas/IVB**: open datasets powering the 10,756-station and 5,373-train (including Vande Bharat Express) autocomplete index.
 - Built with assistance from Antigravity / Gemini for scaffolding the SAM template, frontend chart SVG, and unit test coverage.

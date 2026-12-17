@@ -7,7 +7,7 @@ import os
 import uuid
 from typing import Any, Optional
 
-from fog_mode.catalog import search_stations, search_trains
+from fog_mode.catalog import get_train_stops, search_stations, search_trains
 from fog_mode.engine import evaluate_trip, parse_hhmm, record_delay_reading
 from fog_mode.indian_rail import IndianRailClient
 from fog_mode.models import LegInfo, TripRecord
@@ -79,6 +79,7 @@ def handle_api_request(
     query: Optional[dict[str, str]] = None,
     store: Optional[TripStore] = None,
     notifier: Optional[AlertNotifier] = None,
+    rail_client: Optional[IndianRailClient] = None,
 ) -> tuple[int, dict[str, Any]]:
     """Framework-agnostic router shared by Lambda API handler and local Flask app."""
     active_store = store or (
@@ -91,6 +92,7 @@ def handle_api_request(
         if os.environ.get("ALERTS_TOPIC_ARN")
         else LocalLogNotifier()
     )
+    active_client = rail_client or IndianRailClient()
     q = query or {}
     data = body or {}
     clean_path = path.rstrip("/") or "/"
@@ -105,7 +107,7 @@ def handle_api_request(
         query_text = q.get("q", "")
         limit = min(30, max(1, int(q.get("limit", "12"))))
         local_hits = search_stations(query_text, limit=limit)
-        live_hits = IndianRailClient().search_stations_live(query_text)
+        live_hits = active_client.search_stations_live(query_text)
         seen = {s["code"] for s in live_hits}
         merged = live_hits + [s for s in local_hits if s["code"] not in seen]
         return 200, {"stations": merged[:limit]}
@@ -119,10 +121,17 @@ def handle_api_request(
             destination=q.get("to", ""),
             limit=limit,
         )
-        live_hits = IndianRailClient().search_trains_live(query_text)
+        live_hits = active_client.search_trains_live(query_text)
         seen = {t["number"] for t in live_hits}
         merged = live_hits + [t for t in local_hits if t["number"] not in seen]
         return 200, {"trains": merged[:limit]}
+
+    parts = [p for p in clean_path.split("/") if p]
+    if method == "GET" and len(parts) == 4 and parts[0] == "india" and parts[1] == "train" and parts[3] == "stops":
+        train_num = parts[2]
+        live_stops = active_client.get_train_stops_live(train_num)
+        stops = live_stops or get_train_stops(train_num)
+        return 200, {"train_number": train_num, "stops": stops, "source": "live" if live_stops else "catalog"}
 
     if method == "GET" and clean_path == "/schedules":
         board = [
@@ -161,7 +170,6 @@ def handle_api_request(
         active_store.save_trip(trip)
         return 201, {"trip": trip_to_item(trip)}
 
-    parts = [p for p in clean_path.split("/") if p]
     if len(parts) >= 2 and parts[0] == "trips":
         trip_id = parts[1]
         if method == "DELETE" and len(parts) == 2:

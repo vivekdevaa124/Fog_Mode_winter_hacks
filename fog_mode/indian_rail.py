@@ -119,8 +119,12 @@ def parse_railradar_between(
 ) -> list[CandidateService]:
     """Convert /v1/trains/between/{from}/{to} items into CandidateService objects."""
     rows = payload.get("data") or payload.get("trains") or []
+    if not isinstance(rows, list):
+        return []
     services: list[CandidateService] = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         number = str(row.get("train_number") or row.get("trainNumber") or row.get("number") or "").strip()
         dep_raw = row.get("departure_time") or row.get("departureTime") or row.get("dep")
         arr_raw = row.get("arrival_time") or row.get("arrivalTime") or row.get("arr")
@@ -299,6 +303,34 @@ class IndianRailClient:
                             "arr": str(row.get("arrival") or "")[:5],
                         }
                     )
+            return out
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
+            return []
+
+    def get_train_stops_live(self, train_number: str) -> list[dict[str, str]]:
+        """Fetch full stop-by-stop schedule via RailRadar GET /v1/trains/{number}."""
+        if not self.railradar_key or not train_number.strip():
+            return []
+        clean_no = train_number.strip().split()[0]
+        url = f"https://api.railradar.in/v1/trains/{urllib.parse.quote(clean_no)}"
+        try:
+            payload = self._fetcher(
+                url,
+                {
+                    "Authorization": f"Bearer {self.railradar_key}",
+                    "Accept": "application/json",
+                },
+            )
+            data = payload.get("data") or payload
+            rows = data.get("route") or data.get("stops") or data.get("stations") or []
+            out = []
+            for row in rows:
+                code = str(row.get("station_code") or row.get("code") or "").strip().upper()
+                name = str(row.get("station_name") or row.get("name") or code).strip()
+                arr = str(row.get("arrival_time") or row.get("arrival") or row.get("arr") or "")[:5]
+                dep = str(row.get("departure_time") or row.get("departure") or row.get("dep") or "")[:5]
+                if code:
+                    out.append({"code": code, "name": name, "arr": arr, "dep": dep})
             return out
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
             return []

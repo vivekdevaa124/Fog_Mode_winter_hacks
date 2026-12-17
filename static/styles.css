@@ -154,6 +154,30 @@ body {
   font-size: 0.9rem;
 }
 
+.clock-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auto-poll-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.auto-poll-toggle input {
+  width: auto;
+  margin: 0;
+}
+
 .clock-badge {
   background: #181a1c;
   color: #f9fafb;
@@ -338,8 +362,42 @@ body {
   margin-top: 2px;
 }
 
+.action-tip {
+  background: #f2f5fb;
+  border: 1px solid #d5e0f5;
+  color: #1e3a5f;
+  border-radius: 9px;
+  padding: 10px 13px;
+  font-size: 0.87rem;
+  margin-bottom: 14px;
+}
+
+.action-tip.WATCH {
+  background: #fff9eb;
+  border-color: #f3d37a;
+  color: #7a4700;
+}
+
+.action-tip.AT_RISK {
+  background: #fff1f0;
+  border-color: #f5b7b1;
+  color: #931b12;
+}
+
 .route-bar {
   margin-bottom: 12px;
+}
+
+.route-bar-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-sm {
+  padding: 4px 9px;
+  font-size: 0.76rem;
 }
 
 .route-title {
@@ -687,12 +745,60 @@ select {
 .modal-panel {
   position: relative;
   width: 100%;
-  max-width: 600px;
+  max-width: 680px;
+  max-height: 92vh;
+  overflow-y: auto;
   background: var(--surface);
   border-radius: 12px;
   padding: 18px;
   border: 1px solid var(--border);
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.14);
+}
+
+.preset-strip {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.preset-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.preset-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.77rem;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.preset-chip:hover {
+  border-color: var(--text);
+  background: #fff;
+}
+
+.step-section {
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 10px;
+  padding: 11px 12px 4px;
+  margin-bottom: 10px;
+}
+
+.step-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.form-row-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 }
 
 .station-field {

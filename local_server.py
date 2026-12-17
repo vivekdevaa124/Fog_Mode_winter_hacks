@@ -9,6 +9,7 @@ from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 
+from fog_mode.catalog import load_stations, load_trains
 from fog_mode.engine import evaluate_trip, fmt_min, parse_hhmm
 from fog_mode.indian_rail import IndianRailClient
 from fog_mode.notifier import LocalLogNotifier
@@ -92,6 +93,10 @@ def create_app() -> Flask:
             {
                 "mode": "local",
                 "region": "India (IRCTC / NTES)",
+                "catalog_stats": {
+                    "stations": len(load_stations()),
+                    "trains": len(load_trains()),
+                },
                 "live_provider": rail_client.configured_provider,
                 "last_live_feed": state["last_live_feed"],
                 "now": fmt_min(now_min),
@@ -204,6 +209,15 @@ def create_app() -> Flask:
         _append_history(note, cycle)
         return get_state()
 
+    @app.post("/api/rail/config")
+    def configure_rail_key() -> Any:
+        body = request.get_json(silent=True) or {}
+        if "railradar_key" in body:
+            rail_client.railradar_key = str(body["railradar_key"] or "").strip()
+        if "rapidapi_key" in body:
+            rail_client.rapidapi_key = str(body["rapidapi_key"] or "").strip()
+        return get_state()
+
     @app.post("/api/rail/live")
     def fetch_live_indian_rail() -> Any:
         """Fetch live Indian Railways status for a trip using RailRadar or RapidAPI."""
@@ -282,6 +296,7 @@ def create_app() -> Flask:
             query=query,
             store=store,
             notifier=notifier,
+            rail_client=rail_client,
         )
         if request.method == "POST" and subpath == "trips" and status == 201:
             created = payload["trip"]

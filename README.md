@@ -26,7 +26,8 @@ Fog Mode supports live running status and train-between-station lookups via:
 
 - **RailRadar API** (`https://api.railradar.in/v1/trains/{number}/live` — free non-commercial tier: 500 req/month): set `RAILRADAR_API_KEY` (or paste your `rg_...` key in the UI). Also supports `/v1/lookup/search/stations` and `/v1/lookup/search/trains`.
 - **RapidAPI IRCTC1** (`https://irctc1.p.rapidapi.com/api/v1/liveTrainStatus`): optional fallback via `RAPIDAPI_KEY`.
-- **All-India Stations & Trains Directory**: bundled compact index from [datameet/railways](https://github.com/datameet/railways) (~9,000 stations + ~5,200 trains) plus modern IRCTC station codes (`MMCT`, `CSMT`, `PRYJ`, `DDU`, `VGLJ`, `RKMP`, `SMVB`) for instant typeahead in **+ Track my trip**.
+- **All-India Stations & Trains Directory**: bundled compact index merging [datameet/railways](https://github.com/datameet/railways), [IamYVJ/Indian_Railway_Stations_JSON](https://github.com/IamYVJ/Indian_Railway_Stations_JSON), and [SyaamantakDas/IVB](https://github.com/SyaamantakDas/IVB) (**10,756 stations** and **5,373 trains**, including all 170 Vande Bharat Express trains with stop-by-stop schedules) for instant typeahead in **+ Track my trip**.
+- **Smart Free-Tier Polling**: EventBridge/Lambda only calls the external live API within 3 hours of Leg 2 departure (`LIVE_POLL_WINDOW_MIN = 180`), keeping monthly usage well inside RailRadar's 500 free calls.
 
 If no API key is set — or if the upstream NTES feed times out — the uncertainty model treats the connection as stale (`sigma` widens with age) instead of silently failing.
 

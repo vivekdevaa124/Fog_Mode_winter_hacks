@@ -2,8 +2,11 @@
   let appState = null;
   let selectedTripId = null;
   let activeDemoIdx = 0;
+  let autoPollTimer = null;
+  const stopsCache = new Map();
 
   const $ = (id) => document.getElementById(id);
+  const KEY_STORAGE = "fog_mode_railradar_key";
 
   const FRIENDLY_DEMO_STEPS = [
     {
@@ -24,11 +27,89 @@
     },
   ];
 
+  const POPULAR_INDIA_PRESETS = [
+    {
+      name: "Vande Bharat: Varanasi -> New Delhi -> Katra",
+      l1_service: "22435 — New Delhi - Varanasi Vande Bharat Express",
+      l1_origin: "Varanasi Jn (BSB)",
+      l1_dest: "New Delhi (NDLS)",
+      l1_dep: "15:00",
+      l1_arr: "23:00",
+      l2_service: "22439 — New Delhi - Shri Mata Vaishno Devi Katra Vande Bharat Express",
+      l2_dest: "Shri Mata Vaishno Devi Katra (SVDK)",
+      l2_dep: "06:00",
+      transfer_p90: "20",
+      now: "22:30",
+      initial_delay: "15",
+    },
+    {
+      name: "Mumbai -> New Delhi -> Chandigarh",
+      l1_service: "12951 — Mumbai Central - New Delhi Rajdhani",
+      l1_origin: "Mumbai Central (MMCT)",
+      l1_dest: "New Delhi (NDLS)",
+      l1_dep: "17:00",
+      l1_arr: "08:32",
+      l2_service: "12005 — New Delhi - Kalka Shatabdi",
+      l2_dest: "Chandigarh (CDG)",
+      l2_dep: "09:15",
+      transfer_p90: "12",
+      now: "08:05",
+      initial_delay: "22",
+    },
+    {
+      name: "Howrah -> Prayagraj -> New Delhi",
+      l1_service: "12301 — Howrah - New Delhi Rajdhani",
+      l1_origin: "Howrah Jn (HWH)",
+      l1_dest: "Prayagraj Jn (PRYJ)",
+      l1_dep: "16:50",
+      l1_arr: "04:43",
+      l2_service: "22435 — Prayagraj - New Delhi Vande Bharat",
+      l2_dest: "New Delhi (NDLS)",
+      l2_dep: "16:30",
+      transfer_p90: "20",
+      now: "04:10",
+      initial_delay: "30",
+    },
+    {
+      name: "Chennai -> Bengaluru -> Mysuru (Vande Bharat)",
+      l1_service: "20607 — Chennai Central - Mysuru Vande Bharat Express",
+      l1_origin: "Puratchi Thalaivar Dr. MGR Chennai Central (MAS)",
+      l1_dest: "KSR Bengaluru City Jn (SBC)",
+      l1_dep: "05:50",
+      l1_arr: "10:20",
+      l2_service: "12614 — Tippu Express",
+      l2_dest: "Mysuru Jn (MYS)",
+      l2_dep: "11:00",
+      transfer_p90: "12",
+      now: "09:50",
+      initial_delay: "25",
+    },
+  ];
+
   const CONFIDENCE_COPY = {
     comfortable: "Plenty of time",
     good: "Likely catchable",
     tight: "Tight connection",
   };
+
+  function fmtMin(m) {
+    const total = ((Math.round(m) % 1440) + 1440) % 1440;
+    const hh = String(Math.floor(total / 60)).padStart(2, "0");
+    const mm = String(total % 60).padStart(2, "0");
+    return `${hh}:${mm}`;
+  }
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, {
+      headers: { "Content-Type": "application/json" },
+      ...opts,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || "Request failed");
+    }
+    return data;
+  }
 
   function extractStationCode(raw) {
     const text = String(raw || "").trim();
@@ -41,6 +122,58 @@
     const text = String(raw || "").trim();
     const m = text.match(/^(\d{4,5})\b/);
     return m ? m[1] : text.split(/\s+/)[0];
+  }
+
+  async function fetchTrainStops(trainNum) {
+    const clean = extractTrainNumber(trainNum);
+    if (!clean) return [];
+    if (stopsCache.has(clean)) return stopsCache.get(clean);
+    try {
+      const res = await api(`/api/india/train/${encodeURIComponent(clean)}/stops`);
+      const stops = res.stops || [];
+      stopsCache.set(clean, { stops, source: res.source });
+      return stopsCache.get(clean);
+    } catch {
+      return { stops: [], source: "none" };
+    }
+  }
+
+  async function applyStopTimesForForm(form) {
+    const hint = $("modal-hint");
+    const l1Num = extractTrainNumber(form.querySelector('input[name="l1_service"]').value);
+    const l2Num = extractTrainNumber(form.querySelector('input[name="l2_service"]').value);
+    const origCode = extractStationCode(form.querySelector('input[name="l1_origin"]').value);
+    const hubCode = extractStationCode(form.querySelector('input[name="l1_dest"]').value);
+
+    const updates = [];
+    const l1Info = await fetchTrainStops(l1Num);
+    if (l1Info.stops && l1Info.stops.length > 0) {
+      const origStop = l1Info.stops.find((s) => s.code === origCode);
+      const hubStop = l1Info.stops.find((s) => s.code === hubCode);
+      if (origStop && origStop.dep) {
+        form.querySelector('input[name="l1_dep"]').value = origStop.dep;
+        updates.push(`${l1Num} dep ${origCode} ${origStop.dep}`);
+      }
+      if (hubStop && (hubStop.arr || hubStop.dep)) {
+        form.querySelector('input[name="l1_arr"]').value = hubStop.arr || hubStop.dep;
+        updates.push(`${l1Num} arr ${hubCode} ${hubStop.arr || hubStop.dep}`);
+      }
+    }
+
+    const l2Info = await fetchTrainStops(l2Num);
+    if (l2Info.stops && l2Info.stops.length > 0) {
+      const hubStop2 = l2Info.stops.find((s) => s.code === hubCode);
+      if (hubStop2 && (hubStop2.dep || hubStop2.arr)) {
+        form.querySelector('input[name="l2_dep"]').value = hubStop2.dep || hubStop2.arr;
+        updates.push(`${l2Num} dep ${hubCode} ${hubStop2.dep || hubStop2.arr}`);
+      }
+    }
+
+    if (hint) {
+      hint.textContent = updates.length
+        ? `Auto-filled station timings: ${updates.join(" • ")}`
+        : "Tip: you can adjust any departure or arrival time manually to match your ticket.";
+    }
   }
 
   function attachAsyncAutocomplete({ input, fetchItems, renderRow, onSelect }) {
@@ -85,7 +218,10 @@
     }
 
     async function runSearch(rawQuery) {
-      const cleanQ = rawQuery.trim().replace(/\s*\([A-Za-z0-9]+\)$/, "");
+      const cleanQ = rawQuery
+        .trim()
+        .replace(/\s*\([A-Za-z0-9]+\)$/, "")
+        .replace(/\s+—.*$/, "");
       items = await fetchItems(cleanQ);
       draw();
     }
@@ -94,9 +230,9 @@
     input.addEventListener("input", () => {
       activeIdx = -1;
       clearTimeout(timer);
-      timer = setTimeout(() => runSearch(input.value), 110);
+      timer = setTimeout(() => runSearch(input.value), 100);
     });
-    input.addEventListener("blur", () => setTimeout(closeDropdown, 140));
+    input.addEventListener("blur", () => setTimeout(closeDropdown, 150));
     input.addEventListener("keydown", (e) => {
       if (dropdown.classList.contains("hidden")) return;
       if (e.key === "ArrowDown") {
@@ -117,7 +253,20 @@
     });
   }
 
+  async function lookupStationLabel(code) {
+    if (!code) return "";
+    try {
+      const res = await api(`/api/india/stations?q=${encodeURIComponent(code)}&limit=1`);
+      const st = (res.stations || [])[0];
+      return st ? `${st.name} (${st.code})` : code;
+    } catch {
+      return code;
+    }
+  }
+
   function setupStationAutocomplete() {
+    const form = $("new-trip-form");
+
     document.querySelectorAll(".station-input").forEach((input) => {
       attachAsyncAutocomplete({
         input,
@@ -131,8 +280,9 @@
             ${st.state ? `<span class="station-opt-meta">${st.state}</span>` : ""}
           </span>
           <span class="station-opt-code">${st.code}</span>`,
-        onSelect: (st, el) => {
+        onSelect: async (st, el) => {
           el.value = `${st.name} (${st.code})`;
+          if (form) await applyStopTimesForForm(form);
         },
       });
     });
@@ -150,38 +300,49 @@
             <span class="station-opt-meta mono">${tr.from} &rarr; ${tr.to}${tr.dep ? ` &middot; ${tr.dep}–${tr.arr}` : ""}</span>
           </span>
           <span class="station-opt-code">${tr.number}</span>`,
-        onSelect: (tr, el) => {
+        onSelect: async (tr, el) => {
           el.value = `${tr.number} — ${tr.name}`;
-          const form = el.closest("form");
           if (!form) return;
           if (el.dataset.leg === "1") {
+            if (tr.from) form.querySelector('input[name="l1_origin"]').value = await lookupStationLabel(tr.from);
+            if (tr.to) form.querySelector('input[name="l1_dest"]').value = await lookupStationLabel(tr.to);
             if (tr.dep) form.querySelector('input[name="l1_dep"]').value = tr.dep;
             if (tr.arr) form.querySelector('input[name="l1_arr"]').value = tr.arr;
           } else if (el.dataset.leg === "2") {
+            if (tr.to) form.querySelector('input[name="l2_dest"]').value = await lookupStationLabel(tr.to);
             if (tr.dep) form.querySelector('input[name="l2_dep"]').value = tr.dep;
           }
+          await applyStopTimesForForm(form);
         },
       });
     });
   }
 
-  function fmtMin(m) {
-    const total = ((Math.round(m) % 1440) + 1440) % 1440;
-    const hh = String(Math.floor(total / 60)).padStart(2, "0");
-    const mm = String(total % 60).padStart(2, "0");
-    return `${hh}:${mm}`;
-  }
-
-  async function api(url, opts = {}) {
-    const res = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
-      ...opts,
+  function renderPresets() {
+    const el = $("preset-routes");
+    const form = $("new-trip-form");
+    if (!el || !form) return;
+    el.innerHTML = POPULAR_INDIA_PRESETS.map(
+      (p, idx) => `<button type="button" class="preset-chip" data-idx="${idx}">${p.name}</button>`
+    ).join("");
+    el.querySelectorAll(".preset-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = POPULAR_INDIA_PRESETS[Number(btn.dataset.idx)];
+        form.querySelector('input[name="l1_service"]').value = p.l1_service;
+        form.querySelector('input[name="l1_origin"]').value = p.l1_origin;
+        form.querySelector('input[name="l1_dest"]').value = p.l1_dest;
+        form.querySelector('input[name="l1_dep"]').value = p.l1_dep;
+        form.querySelector('input[name="l1_arr"]').value = p.l1_arr;
+        form.querySelector('input[name="l2_service"]').value = p.l2_service;
+        form.querySelector('input[name="l2_dest"]').value = p.l2_dest;
+        form.querySelector('input[name="l2_dep"]').value = p.l2_dep;
+        form.querySelector('select[name="transfer_p90"]').value = p.transfer_p90;
+        form.querySelector('input[name="now"]').value = p.now;
+        form.querySelector('input[name="initial_delay"]').value = p.initial_delay;
+        const hint = $("modal-hint");
+        if (hint) hint.textContent = `Loaded preset: ${p.name}`;
+      });
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || "Request failed");
-    }
-    return data;
   }
 
   function buildPlainExplanation(ev) {
@@ -200,28 +361,34 @@
       return `Your train was last reported ${Math.round(ev.delay_known)} min late (${Math.round(ev.age_min)} min ago). Because updates have gone quiet, your actual arrival could easily swing by ±${Math.round(ev.sigma_min)} min — shrinking your ${walkStr} walk margin before ${depStr}.`;
     }
     if (ev.margin_min >= 0) {
-      return `Your first train is expected at ${etaStr} (+${Math.round(ev.projected_delay_min)} min) with fresh updates. After a ${walkStr} platform walk, you still have a ${Math.round(ev.margin_min)}-minute cushion before ${depStr}.`;
+      return `Your first train is expected at ${etaStr} (+${Math.round(ev.projected_delay_min)} min) with fresh updates. After a ${walkStr} station transfer, you still have a ${Math.round(ev.margin_min)}-minute cushion before ${depStr}.`;
     }
-    return `Your first train is expected at ${etaStr} (+${Math.round(ev.projected_delay_min)} min). With a ${walkStr} platform walk, you're projected to reach the platform ${Math.abs(Math.round(ev.margin_min))} min after ${depStr}.`;
+    return `Your first train is expected at ${etaStr} (+${Math.round(ev.projected_delay_min)} min). With a ${walkStr} station transfer, you're projected to reach the platform ${Math.abs(Math.round(ev.margin_min))} min after ${depStr}.`;
+  }
+
+  function buildActionTip(ev) {
+    const topBackup = ev.fallbacks && ev.fallbacks[0];
+    const backupStr = topBackup
+      ? `Next reachable backup: <strong>${topBackup.service_id}</strong> at <span class="mono">${topBackup.dep}</span> (Platform ${topBackup.platform || "?"}, ${Math.round(topBackup.catch_prob * 100)}% chance).`
+      : "Keep an eye on station announcements for unreserved/alternative trains.";
+
+    if (ev.state === "SAFE") {
+      return `<strong>What to do:</strong> Nothing to worry about yet. Proceed as planned and check once more 45 min before arrival.`;
+    }
+    if (ev.state === "WATCH") {
+      return `<strong>What to do:</strong> Don't panic yet, just stay ready at the door as you approach the junction. ${backupStr}`;
+    }
+    return `<strong>What to do:</strong> Prepare a backup now before seats fill up. ${backupStr}`;
   }
 
   function statusSummaryCopy(ev) {
     if (ev.state === "SAFE") {
-      return {
-        badge: "ON TRACK",
-        headline: "You should make your connecting train",
-      };
+      return { badge: "ON TRACK", headline: "You should make your connecting train" };
     }
     if (ev.state === "WATCH") {
-      return {
-        badge: "KEEP AN EYE ON IT",
-        headline: "Connection is getting tight",
-      };
+      return { badge: "KEEP AN EYE ON IT", headline: "Connection is getting tight" };
     }
-    return {
-      badge: "LIKELY TO MISS",
-      headline: "High risk — check a backup train",
-    };
+    return { badge: "LIKELY TO MISS", headline: "High risk — check a backup train" };
   }
 
   function renderTimeline(ev) {
@@ -372,6 +539,11 @@
   function render() {
     if (!appState) return;
 
+    if (appState.catalog_stats) {
+      $("catalog-subtitle").textContent =
+        `Covers ${appState.catalog_stats.stations.toLocaleString()} stations & ${appState.catalog_stats.trains.toLocaleString()} trains across India — know if you'll make your connection even when updates go quiet`;
+    }
+
     $("clock-readout").textContent = appState.now;
     $("input-now").value = appState.now;
 
@@ -431,11 +603,16 @@
     $("status-headline").textContent = summary.headline;
     $("reason-line").textContent = buildPlainExplanation(ev);
 
+    const tipEl = $("action-tip");
+    tipEl.className = `action-tip ${ev.state}`;
+    tipEl.innerHTML = buildActionTip(ev);
+
     const catchPct = Math.max(0, Math.min(100, Math.round((1 - ev.p_miss) * 100)));
     $("catch-chance").textContent = `${catchPct}%`;
     $("header-signal").className = `signal-dot ${ev.state}`;
 
     $("trip-label").textContent = trip.label;
+    $("delete-trip-btn").classList.toggle("hidden", trips.length <= 1);
     $("trip-legs").textContent =
       `Train 1 (${trip.leg1.service_id}) scheduled ${fmtMin(trip.leg1.sched_arr_min)}` +
       `  •  ${Math.round(trip.transfer_p90_min)} min walk` +
@@ -453,7 +630,7 @@
           ? "Just now"
           : `${Math.round(ev.age_min)}m ago`;
     $("m-sigma").textContent = `arrival swing ±${Math.round(ev.sigma_min)}m`;
-    $("m-transfer").textContent = `${Math.round(ev.transfer_p90_min)} min`;
+    $("m-transfer").textContent = `${Math.round(trip.transfer_p90_min)} min`;
     $("m-trend").textContent =
       ev.trend_per_min > 0.05
         ? `delay growing (+${ev.trend_per_min.toFixed(1)}m/min)`
@@ -501,7 +678,7 @@
       : "";
 
     const provider = appState.live_provider;
-    $("live-provider-pill").textContent = provider ? `Connected: ${provider}` : "Demo mode";
+    $("live-provider-pill").textContent = provider ? `Live: ${provider}` : "Offline catalog";
     const lf = appState.last_live_feed;
     if (lf) {
       if (lf.raw_ok && lf.delay_min !== null) {
@@ -515,8 +692,8 @@
       }
     } else {
       $("live-feed-feedback").textContent = provider
-        ? "Ready to poll live Indian Railways status."
-        : "Optional: paste a free RailRadar API key (rg_...) to fetch live train delays.";
+        ? "Connected — live station search, full train schedules & running status active."
+        : "Optional: paste a free RailRadar key (rg_...) to pull live running delays for any train.";
     }
 
     const alerts = appState.alerts || [];
@@ -579,6 +756,20 @@
   }
 
   async function init() {
+    const savedKey = localStorage.getItem(KEY_STORAGE) || "";
+    if (savedKey) {
+      $("railradar-key-input").value = savedKey;
+      try {
+        await api("/api/rail/config", {
+          method: "POST",
+          body: JSON.stringify({ railradar_key: savedKey }),
+        });
+      } catch {
+        // Ignore if offline
+      }
+    }
+
+    renderPresets();
     setupStationAutocomplete();
     appState = await api("/api/state");
     render();
@@ -587,6 +778,29 @@
       activeDemoIdx = 0;
       appState = await api("/api/demo/reset", { method: "POST" });
       render();
+    });
+
+    $("delete-trip-btn").addEventListener("click", async () => {
+      if (!selectedTripId) return;
+      await api(`/api/trips/${selectedTripId}`, { method: "DELETE" });
+      selectedTripId = null;
+      appState = await api("/api/state");
+      render();
+    });
+
+    $("auto-poll-checkbox").addEventListener("change", (e) => {
+      clearInterval(autoPollTimer);
+      autoPollTimer = null;
+      if (e.target.checked) {
+        autoPollTimer = setInterval(async () => {
+          activeDemoIdx = -1;
+          appState = await api("/api/clock/advance", {
+            method: "POST",
+            body: JSON.stringify({ minutes: 2 }),
+          });
+          render();
+        }, 4000);
+      }
     });
 
     document.querySelectorAll(".advance-btn").forEach((btn) => {
@@ -635,13 +849,13 @@
       if (!selectedTripId) return;
       activeDemoIdx = -1;
       const keyVal = $("railradar-key-input").value.trim();
-      const payload = { trip_id: selectedTripId, use_ist_now: true };
-      if (keyVal.startsWith("rg_")) {
-        payload.railradar_key = keyVal;
-      } else if (keyVal) {
-        // Accept either RailRadar token or RapidAPI key
-        payload.railradar_key = keyVal;
+      if (keyVal) {
+        localStorage.setItem(KEY_STORAGE, keyVal);
+      } else {
+        localStorage.removeItem(KEY_STORAGE);
       }
+      const payload = { trip_id: selectedTripId, use_ist_now: true };
+      if (keyVal) payload.railradar_key = keyVal;
       try {
         appState = await api("/api/rail/live", {
           method: "POST",

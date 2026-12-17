@@ -110,8 +110,8 @@ class IndianRailTests(unittest.TestCase):
     def test_all_india_station_and_train_catalog(self) -> None:
         stations = load_stations()
         trains = load_trains()
-        self.assertGreater(len(stations), 8500)
-        self.assertGreater(len(trains), 5000)
+        self.assertGreater(len(stations), 10000)
+        self.assertGreater(len(trains), 5300)
 
         # Verify both modern IRCTC codes and regional stations resolve cleanly
         ndls = search_stations("NDLS", limit=5)
@@ -121,20 +121,59 @@ class IndianRailTests(unittest.TestCase):
         small_station = search_stations("Badhal", limit=5)
         self.assertTrue(any(s["code"] == "BDHL" for s in small_station))
 
-        # Verify train search by number and name
+        # Verify Vande Bharat & classic express train search + stop lookup
         by_num = search_trains("12003", limit=5)
         self.assertTrue(any(t["number"] == "12003" for t in by_num))
-        by_name = search_trains("Rajdhani", limit=5)
-        self.assertGreaterEqual(len(by_name), 1)
+        vb = search_trains("22436", limit=5)
+        self.assertTrue(any("Vande Bharat" in t["name"] for t in vb))
 
-        # Verify API routes
+        # Verify API routes including intermediate stops
         st_code, st_body = handle_api_request("GET", "/india/stations", query={"q": "Ernakulam"})
         self.assertEqual(st_code, 200)
         self.assertTrue(any(s["code"] == "ERS" for s in st_body["stations"]))
 
-        tr_code, tr_body = handle_api_request("GET", "/india/trains", query={"q": "Shatabdi"})
+        tr_code, tr_body = handle_api_request("GET", "/india/trains", query={"q": "Vande Bharat"})
         self.assertEqual(tr_code, 200)
         self.assertGreaterEqual(len(tr_body["trains"]), 1)
+
+        stops_code, stops_body = handle_api_request("GET", "/india/train/22435/stops")
+        self.assertEqual(stops_code, 200)
+        self.assertTrue(any(s["code"] == "CNB" and s["arr"] for s in stops_body["stops"]))
+
+    def test_smart_polling_window_skips_distant_trips(self) -> None:
+        calls = []
+
+        def tracking_fetcher(url, headers):
+            calls.append(url)
+            return {"success": True, "data": {"delay_minutes": 10}}
+
+        client = IndianRailClient(railradar_key="rg_test_key", fetcher=tracking_fetcher)
+        store = LocalJsonStore()
+        notifier = LocalLogNotifier()
+        trip = build_demo_trip()  # Leg 2 at 14:40
+        store.save_trip(trip)
+
+        # At 09:00 (> 3 hours before 14:40) -> should NOT burn a live API call
+        run_check_cycle(
+            now_min=parse_hhmm("09:00"),
+            trip_id=trip.trip_id,
+            store=store,
+            notifier=notifier,
+            rail_client=client,
+            use_live_api=True,
+        )
+        self.assertEqual(len(calls), 0)
+
+        # At 13:35 (65m before 14:40) -> inside 3h window -> calls live API
+        run_check_cycle(
+            now_min=parse_hhmm("13:35"),
+            trip_id=trip.trip_id,
+            store=store,
+            notifier=notifier,
+            rail_client=client,
+            use_live_api=True,
+        )
+        self.assertGreaterEqual(len(calls), 1)
 
 
 if __name__ == "__main__":

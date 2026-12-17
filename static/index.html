@@ -12,8 +12,8 @@
       <div class="brand">
         <span class="signal-dot" id="header-signal"></span>
         <div>
-          <h1>Fog Mode <span class="region-tag">India</span></h1>
-          <p class="subtitle">Know if you'll catch your connecting Indian Railways train &mdash; even when fog or NTES gaps stall live updates</p>
+          <h1>Fog Mode <span class="region-tag">All India</span></h1>
+          <p class="subtitle" id="catalog-subtitle">Covers 10,700+ stations &amp; 5,370+ trains &mdash; know if you'll make your connecting train even when updates go quiet</p>
         </div>
       </div>
 
@@ -29,11 +29,17 @@
     <section class="demo-strip" aria-label="Interactive walkthrough">
       <div class="demo-strip-head">
         <div>
-          <strong>Winter fog walkthrough (CNB &rarr; NDLS &rarr; CDG):</strong>
-          <span class="muted">Train 12003 stays 20 min late, but NTES updates go quiet &mdash; watch Fog Mode warn you in time and recover once it clears Ghaziabad.</span>
+          <strong>See how it works (Winter Fog Demo: CNB &rarr; NDLS &rarr; CDG):</strong>
+          <span class="muted">12003 stays 20 min late while NTES updates stall &mdash; click through steps 1&ndash;4 or track your own journey above.</span>
         </div>
-        <div class="clock-badge">
-          Time: <span id="clock-readout" class="mono">13:35</span> IST
+        <div class="clock-controls">
+          <label class="auto-poll-toggle" title="Runs an automatic check every 2 minutes (simulates EventBridge)">
+            <input type="checkbox" id="auto-poll-checkbox" />
+            <span>Auto-check</span>
+          </label>
+          <div class="clock-badge">
+            <span id="clock-readout" class="mono">13:35</span> IST
+          </div>
         </div>
       </div>
       <div id="demo-steps" class="demo-steps"></div>
@@ -42,7 +48,7 @@
     <div id="trip-tabs" class="trip-tabs"></div>
 
     <div class="grid">
-      <!-- Left column: Answer first, Journey timeline, plain summary -->
+      <!-- Left column: Answer first, Action tip, Journey timeline, Backups -->
       <div class="col-main">
         <section class="card status-card" id="status-card">
           <div class="status-banner" id="status-banner">
@@ -57,8 +63,13 @@
             </div>
           </div>
 
+          <div class="action-tip" id="action-tip"></div>
+
           <div class="route-bar">
-            <div class="route-title" id="trip-label">Kanpur (CNB) &rarr; New Delhi (NDLS) &rarr; Chandigarh (CDG)</div>
+            <div class="route-bar-top">
+              <div class="route-title" id="trip-label">Kanpur Central (CNB) &rarr; New Delhi (NDLS) &rarr; Chandigarh (CDG)</div>
+              <button class="btn btn-ghost btn-sm hidden" id="delete-trip-btn" type="button">Remove trip</button>
+            </div>
             <div class="route-legs" id="trip-legs"></div>
           </div>
 
@@ -100,7 +111,7 @@
           <div class="card-head">
             <div>
               <h2>Backup Trains You Can Catch</h2>
-              <p class="small muted" style="margin:2px 0 0;">Skips fog-cancelled trains and only lists services you can reach even if Train 1 slips further</p>
+              <p class="small muted" style="margin:2px 0 0;">Skips cancelled trains and only lists services you can still reach even if Train 1 slips further</p>
             </div>
           </div>
           <div id="fallbacks-list" class="fallbacks-list"></div>
@@ -126,15 +137,15 @@
           <div class="card-head">
             <div>
               <h2>Live Indian Railways Feed</h2>
-              <p class="small muted" style="margin:2px 0 0;">Pull real running status via <a href="https://railradar.in" target="_blank" rel="noreferrer">RailRadar API</a> (free 500 req/mo) or RapidAPI IRCTC</p>
+              <p class="small muted" style="margin:2px 0 0;">Optional free <a href="https://railradar.in" target="_blank" rel="noreferrer">RailRadar API</a> key enables live running status, Vande Bharat &amp; all IRCTC route stops</p>
             </div>
-            <span class="count-pill" id="live-provider-pill">Demo mode</span>
+            <span class="count-pill" id="live-provider-pill">Offline catalog</span>
           </div>
 
           <form id="live-api-form" class="live-form">
             <div class="live-row">
-              <input type="password" id="railradar-key-input" placeholder="Paste RailRadar key (rg_...) or set RAILRADAR_API_KEY" />
-              <button class="btn btn-secondary" type="submit">Fetch live status</button>
+              <input type="password" id="railradar-key-input" placeholder="Paste RailRadar key (rg_...) — saved locally" />
+              <button class="btn btn-secondary" type="submit">Fetch live</button>
             </div>
             <div id="live-feed-feedback" class="small muted" style="margin-top:6px;"></div>
           </form>
@@ -143,8 +154,8 @@
         <section class="card">
           <div class="card-head">
             <div>
-              <h2>Test Patchy Updates Yourself</h2>
-              <p class="small muted" style="margin:2px 0 0;">Simulate silent NTES feeds or manual delay pings</p>
+              <h2>Test What-If Scenarios</h2>
+              <p class="small muted" style="margin:2px 0 0;">Simulate silent NTES feeds or manual delay updates</p>
             </div>
           </div>
 
@@ -173,8 +184,8 @@
               </label>
             </div>
             <div class="btn-row">
-              <button class="btn btn-primary" type="submit">Send update &amp; check</button>
-              <button class="btn btn-ghost" id="missing-feed-btn" type="button">No live data</button>
+              <button class="btn btn-primary" type="submit">Update &amp; check</button>
+              <button class="btn btn-ghost" id="missing-feed-btn" type="button">Clear live data</button>
             </div>
           </form>
         </section>
@@ -206,73 +217,91 @@
     </div>
   </main>
 
-  <!-- New Trip Modal -->
+  <!-- Track My Trip Modal -->
   <div id="trip-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-backdrop" id="modal-backdrop"></div>
     <div class="modal-panel">
       <div class="card-head">
-        <h2 id="modal-title">Track an Indian Railways Connection</h2>
+        <div>
+          <h2 id="modal-title">Track Any Indian Railways Connection</h2>
+          <p class="small muted" style="margin:2px 0 0;">Search 10,750+ stations &amp; 5,370+ trains (including Vande Bharat)</p>
+        </div>
         <button class="btn btn-ghost" id="close-modal-btn" type="button">Close</button>
       </div>
+
+      <div class="preset-strip">
+        <span class="small muted" style="display:block; margin-bottom:5px;">Quick-fill a popular route:</span>
+        <div id="preset-routes" class="preset-chips"></div>
+      </div>
+
       <form id="new-trip-form" class="modal-form" autocomplete="off">
-        <div class="form-row">
-          <label class="station-field">
-            <span>First train # or name</span>
-            <input type="text" name="l1_service" class="train-input" data-leg="1" value="12951" placeholder="Type train # or name..." required />
-          </label>
-          <label class="station-field">
-            <span>From station</span>
-            <input type="text" name="l1_origin" class="station-input" value="Mumbai Central (MMCT)" placeholder="Type any station or code..." required />
-          </label>
-          <label class="station-field">
-            <span>Changeover station</span>
-            <input type="text" name="l1_dest" class="station-input" value="New Delhi (NDLS)" placeholder="Type any station or code..." required />
-          </label>
+        <div class="step-section">
+          <div class="step-label">1. First Train (bringing you to the junction)</div>
+          <div class="form-row">
+            <label class="station-field">
+              <span>Train # or name</span>
+              <input type="text" name="l1_service" class="train-input" data-leg="1" value="12951 — Mumbai Central - New Delhi Rajdhani" placeholder="e.g. 12951 or Vande Bharat..." required />
+            </label>
+            <label class="station-field">
+              <span>Boarding station</span>
+              <input type="text" name="l1_origin" class="station-input" data-role="l1_origin" value="Mumbai Central (MMCT)" placeholder="Type station or code..." required />
+            </label>
+            <label class="station-field">
+              <span>Changeover station</span>
+              <input type="text" name="l1_dest" class="station-input" data-role="l1_dest" value="New Delhi (NDLS)" placeholder="Type station or code..." required />
+            </label>
+          </div>
+          <div class="form-row form-row-2">
+            <label>
+              <span>Train 1 departs boarding station</span>
+              <input type="text" name="l1_dep" value="17:00" class="mono" required />
+            </label>
+            <label>
+              <span>Train 1 scheduled arrival at changeover</span>
+              <input type="text" name="l1_arr" value="08:32" class="mono" required />
+            </label>
+          </div>
         </div>
-        <div class="form-row">
-          <label>
-            <span>Train 1 departs</span>
-            <input type="text" name="l1_dep" value="17:00" class="mono" required />
-          </label>
-          <label>
-            <span>Train 1 due at</span>
-            <input type="text" name="l1_arr" value="08:32" class="mono" required />
-          </label>
-          <label>
-            <span>Transfer time</span>
-            <select name="transfer_p90">
-              <option value="12">Same station / FOB (12 min)</option>
-              <option value="20">Large junction + luggage (20 min)</option>
-              <option value="35">Nearby terminal e.g. NDLS-ANVT (35 min)</option>
-            </select>
-          </label>
+
+        <div class="step-section">
+          <div class="step-label">2. Connecting Train &amp; Platform Walk</div>
+          <div class="form-row">
+            <label class="station-field">
+              <span>Train # or name</span>
+              <input type="text" name="l2_service" class="train-input" data-leg="2" value="12005 — New Delhi - Kalka Shatabdi" placeholder="e.g. 12005 or Shatabdi..." required />
+            </label>
+            <label class="station-field">
+              <span>Final destination</span>
+              <input type="text" name="l2_dest" class="station-input" data-role="l2_dest" value="Chandigarh (CDG)" placeholder="Type station or code..." required />
+            </label>
+            <label>
+              <span>Train 2 departs changeover</span>
+              <input type="text" name="l2_dep" value="09:15" class="mono" required />
+            </label>
+          </div>
+          <div class="form-row">
+            <label>
+              <span>Station transfer / walk time</span>
+              <select name="transfer_p90">
+                <option value="12">Same station / FOB (12 min)</option>
+                <option value="20">Large junction + luggage (20 min)</option>
+                <option value="35">Nearby terminal e.g. NDLS-ANVT (35 min)</option>
+              </select>
+            </label>
+            <label>
+              <span>Current time (IST)</span>
+              <input type="text" name="now" value="08:05" class="mono" required />
+            </label>
+            <label>
+              <span>Known delay right now (min)</span>
+              <input type="number" name="initial_delay" value="22" class="mono" placeholder="Optional" />
+            </label>
+          </div>
         </div>
-        <div class="form-row">
-          <label class="station-field">
-            <span>Second train # or name</span>
-            <input type="text" name="l2_service" class="train-input" data-leg="2" value="12005" placeholder="Type train # or name..." required />
-          </label>
-          <label class="station-field">
-            <span>Final destination</span>
-            <input type="text" name="l2_dest" class="station-input" value="Chandigarh (CDG)" placeholder="Type any station or code..." required />
-          </label>
-          <label>
-            <span>Train 2 departs</span>
-            <input type="text" name="l2_dep" value="09:15" class="mono" required />
-          </label>
-        </div>
-        <div class="form-row">
-          <label>
-            <span>Current time (IST)</span>
-            <input type="text" name="now" value="08:05" class="mono" required />
-          </label>
-          <label>
-            <span>Current delay (min)</span>
-            <input type="number" name="initial_delay" value="22" class="mono" />
-          </label>
-        </div>
-        <div class="btn-row" style="justify-content: flex-end; margin-top: 8px;">
-          <button class="btn btn-primary" type="submit">Start tracking trip</button>
+
+        <div id="modal-hint" class="small muted" style="margin-bottom:8px;"></div>
+        <div class="btn-row" style="justify-content: flex-end;">
+          <button class="btn btn-primary" type="submit">Start tracking my trip</button>
         </div>
       </form>
     </div>

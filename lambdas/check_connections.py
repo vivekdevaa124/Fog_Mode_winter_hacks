@@ -14,6 +14,7 @@ from fog_mode.schedules import sample_fallback_board
 from fog_mode.store import DynamoDBStore, LocalJsonStore, TripStore
 
 IST = timezone(timedelta(hours=5, minutes=30))
+LIVE_POLL_WINDOW_MIN = 180.0  # Only call external live API within 3h of Leg 2 departure
 
 
 def _current_ist_minutes() -> float:
@@ -100,9 +101,12 @@ def run_check_cycle(
 
     for trip in trips:
         live_meta = None
+        mins_to_leg2 = (trip.leg2.sched_dep_min + trip.leg2.delay_min) - check_now
+        within_live_window = -15.0 <= mins_to_leg2 <= LIVE_POLL_WINDOW_MIN
+
         if trip.trip_id in updates:
             record_delay_reading(trip, check_now, updates[trip.trip_id])
-        elif use_live_api and client.configured_provider:
+        elif use_live_api and client.configured_provider and within_live_window:
             live = client.get_live_status(trip.leg1.service_id)
             live_meta = {
                 "provider": live.provider,
@@ -118,7 +122,7 @@ def run_check_cycle(
         if board is None:
             live_board = (
                 client.get_trains_between(trip.leg2.origin, trip.leg2.destination)
-                if (use_live_api and client.configured_provider == "railradar")
+                if (use_live_api and client.configured_provider == "railradar" and within_live_window)
                 else []
             )
             board = live_board or sample_fallback_board()
