@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.aws-sam/
+.venv/
+venv/
+.env
+.fog_mode*.json

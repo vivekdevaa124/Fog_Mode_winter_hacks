@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Fog Mode - Uncertainty-aware missed-connection monitor using EventBridge,
+  Lambda, DynamoDB, and SNS.
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address to subscribe to the Fog Mode SNS topic.
+  RailRadarApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional RailRadar API key (api.railradar.in) for live Indian Railways tracking.
+  RapidApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional RapidAPI key (irctc1.p.rapidapi.com) fallback for live Indian Railways status.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 128
+    Environment:
+      Variables:
+        TRIPS_TABLE_NAME: !Ref TripsTable
+        ALERTS_TOPIC_ARN: !Ref AlertsTopic
+        RAILRADAR_API_KEY: !Ref RailRadarApiKey
+        RAPIDAPI_KEY: !Ref RapidApiKey
+
+Resources:
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fog-mode-trips
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: trip_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: trip_id
+          KeyType: HASH
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: fog-mode-alerts
+      DisplayName: Fog Mode Connection Alerts
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  ConnectionCheckerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: fog-mode-checker
+      CodeUri: .
+      Handler: lambdas.check_connections.lambda_handler
+      Description: Evaluates active train connections every 2 minutes and publishes SNS alerts.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+      Events:
+        PollSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(2 minutes)
+            Name: fog-mode-check-schedule
+            Description: Periodic connection risk evaluation
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: fog-mode-api
+      CodeUri: .
+      Handler: lambdas.api_handler.lambda_handler
+      Description: HTTP API for creating trips, feeding rail updates, and triggering checks.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TripsTable
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt AlertsTopic.TopicName
+      Events:
+        HttpApiProxy:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+        HttpApiRoot:
+          Type: HttpApi
+          Properties:
+            Path: /
+            Method: ANY
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API endpoint URL
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  TripsTableName:
+    Description: DynamoDB table storing trip state and delay history
+    Value: !Ref TripsTable
+  AlertsTopicArn:
+    Description: SNS topic ARN for connection risk notifications
+    Value: !Ref AlertsTopic
+  CheckerFunctionName:
+    Description: Scheduled connection evaluator Lambda name
+    Value: !Ref ConnectionCheckerFunction
