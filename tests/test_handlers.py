@@ -1,5 +1,6 @@
-"""Integration tests for Lambda handlers, DynamoDB/SNS mocks, and API routing."""
+"""Integration tests for Lambda handlers, DynamoDB/SNS mocks, and Function URL routing."""
 
+import json
 import unittest
 
 from fog_mode.notifier import LocalLogNotifier
@@ -150,25 +151,55 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIsNone(store.get_trip("custom-1"))
 
-    def test_local_flask_app_demo_and_feed_routes(self) -> None:
-        from local_server import create_app
+    def test_lambda_function_url_and_local_router(self) -> None:
+        from lambdas.api_handler import FogModeRouter, _get_lambda_router, lambda_handler
+        import lambdas.api_handler as api_mod
 
-        client = create_app().test_client()
-        home_resp = client.get("/")
-        self.assertEqual(home_resp.status_code, 200)
-        home_resp.close()
+        router = FogModeRouter(
+            store=LocalJsonStore(),
+            notifier=LocalLogNotifier(),
+            seed_demo=True,
+        )
+        api_mod._LAMBDA_ROUTER = router
+        try:
+            html_resp = lambda_handler(
+                {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/"}
+            )
+            self.assertEqual(html_resp["statusCode"], 200)
+            self.assertIn("text/html", html_resp["headers"]["Content-Type"])
+            self.assertIn("Fog Mode", html_resp["body"])
 
-        s1 = client.post("/api/demo/step/1").get_json()
-        self.assertEqual(s1["trips"][0]["evaluation"]["state"], "WATCH")
-        self.assertEqual(len(s1["alerts"]), 1)
+            js_resp = lambda_handler(
+                {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/static/app.js"}
+            )
+            self.assertEqual(js_resp["statusCode"], 200)
+            self.assertIn("application/javascript", js_resp["headers"]["Content-Type"])
 
-        s2 = client.post("/api/demo/step/2").get_json()
-        self.assertEqual(s2["trips"][0]["evaluation"]["state"], "AT_RISK")
-        self.assertGreaterEqual(len(s2["trips"][0]["evaluation"]["fallbacks"]), 1)
+            s1 = json.loads(
+                lambda_handler(
+                    {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/api/demo/step/1"}
+                )["body"]
+            )
+            self.assertEqual(s1["trips"][0]["evaluation"]["state"], "WATCH")
+            self.assertEqual(len(s1["alerts"]), 1)
 
-        s3 = client.post("/api/demo/step/3").get_json()
-        self.assertEqual(s3["trips"][0]["evaluation"]["state"], "SAFE")
-        self.assertEqual(len(s3["alerts"]), 3)
+            s2 = json.loads(
+                lambda_handler(
+                    {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/api/demo/step/2"}
+                )["body"]
+            )
+            self.assertEqual(s2["trips"][0]["evaluation"]["state"], "AT_RISK")
+            self.assertGreaterEqual(len(s2["trips"][0]["evaluation"]["fallbacks"]), 1)
+
+            s3 = json.loads(
+                lambda_handler(
+                    {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/api/demo/step/3"}
+                )["body"]
+            )
+            self.assertEqual(s3["trips"][0]["evaluation"]["state"], "SAFE")
+            self.assertEqual(len(s3["alerts"]), 3)
+        finally:
+            api_mod._LAMBDA_ROUTER = None
 
 
 if __name__ == "__main__":

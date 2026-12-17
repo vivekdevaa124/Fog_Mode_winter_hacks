@@ -1,1 +1,1 @@
-Flask>=3.0,<4.0
+# Zero external runtime dependencies: pure Python 3.12 stdlib (+ boto3 provided by AWS Lambda).

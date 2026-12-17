@@ -31,18 +31,18 @@ Fog Mode supports live running status and train-between-station lookups via:
 
 If no API key is set — or if the upstream NTES feed times out — the uncertainty model treats the connection as stale (`sigma` widens with age) instead of silently failing.
 
-## AWS architecture
+## AWS architecture (strictly 4 services)
 
-Defined in [`template.yaml`](template.yaml):
+Defined in [`template.yaml`](template.yaml) using **only** the 4 AWS services from the brief (no API Gateway, S3, or extra infrastructure):
 
 - **Amazon EventBridge** (`rate(2 minutes)`): triggers the checker Lambda on a fixed schedule.
-- **AWS Lambda** ([`lambdas/check_connections.py`](lambdas/check_connections.py) and [`lambdas/api_handler.py`](lambdas/api_handler.py)): runs the uncertainty check and trip CRUD API with zero external runtime dependencies beyond `boto3`.
+- **AWS Lambda** ([`lambdas/check_connections.py`](lambdas/check_connections.py) and [`lambdas/api_handler.py`](lambdas/api_handler.py)): runs the uncertainty engine and serves the web dashboard + JSON endpoints via a native **Lambda Function URL** with zero external Python runtime dependencies beyond `boto3`.
 - **Amazon DynamoDB** (`fog-mode-trips`): stores trip legs, `last_alerted_state`, `last_alerted_eta`, `last_delay`, `last_update`, `prev_delay`, and `downgrade_streak`.
 - **Amazon SNS** (`fog-mode-alerts`): delivers escalation, slip, and recovery alerts with reachable fallback services.
 
 ## Running locally
 
-Requirements: Python 3.11+ and `Flask` (already used only for the local dev server).
+Requirements: Python 3.11+ only (zero third-party `pip install` needed).
 
 Run the test suite:
 
@@ -71,7 +71,7 @@ sam build
 sam deploy --guided --parameter-overrides AlertEmail=you@example.com
 ```
 
-Confirm the SNS subscription email that AWS sends after deploy, then add a trip via the `ApiEndpoint` output or invoke `fog-mode-checker` manually with a test payload:
+Confirm the SNS subscription email that AWS sends after deploy, then open the `DashboardUrl` output (served directly by AWS Lambda Function URL) or invoke `fog-mode-checker` manually with a test payload:
 
 ```json
 {

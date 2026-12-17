@@ -17,10 +17,10 @@ A local web dashboard (`local_server.py`) visualizes the arrival normal curve ag
 
 ## Where AWS Fits
 
-Everything maps directly to serverless AWS Free Tier services in `template.yaml`:
+Everything runs strictly on the four serverless AWS Free Tier services in `template.yaml` (zero API Gateway or extra servers):
 
 - **Amazon EventBridge** runs `fog-mode-checker` every 2 minutes.
-- **AWS Lambda** runs the pure-Python uncertainty engine (`lambdas/check_connections.py`) and HTTP API (`lambdas/api_handler.py`).
+- **AWS Lambda** runs the pure-Python uncertainty engine (`lambdas/check_connections.py`) and serves both the dashboard UI and JSON endpoints via a native **Lambda Function URL** (`lambdas/api_handler.py`).
 - **Amazon DynamoDB** (`fog-mode-trips`) persists `last_alerted_state`, `last_alerted_eta`, `last_delay`, `last_update`, `prev_delay`, and `downgrade_streak`.
 - **Amazon SNS** (`fog-mode-alerts`) sends SMS/email notifications when risk state changes or slips.
 

@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Fog Mode - Uncertainty-aware missed-connection monitor using EventBridge,
-  Lambda, DynamoDB, and SNS.
+  Fog Mode - Uncertainty-aware missed-connection monitor using strictly
+  EventBridge, Lambda, DynamoDB, and SNS.
 
 Parameters:
   AlertEmail:
@@ -27,7 +27,7 @@ Globals:
   Function:
     Runtime: python3.12
     Timeout: 15
-    MemorySize: 128
+    MemorySize: 192
     Environment:
       Variables:
         TRIPS_TABLE_NAME: !Ref TripsTable
@@ -68,7 +68,7 @@ Resources:
       FunctionName: fog-mode-checker
       CodeUri: .
       Handler: lambdas.check_connections.lambda_handler
-      Description: Evaluates active train connections every 2 minutes and publishes SNS alerts.
+      Description: EventBridge-scheduled Lambda evaluating active train connections every 2 minutes and publishing SNS alerts.
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TripsTable
@@ -80,7 +80,7 @@ Resources:
           Properties:
             Schedule: rate(2 minutes)
             Name: fog-mode-check-schedule
-            Description: Periodic connection risk evaluation
+            Description: EventBridge schedule for periodic connection risk evaluation
 
   ApiFunction:
     Type: AWS::Serverless::Function
@@ -88,28 +88,26 @@ Resources:
       FunctionName: fog-mode-api
       CodeUri: .
       Handler: lambdas.api_handler.lambda_handler
-      Description: HTTP API for creating trips, feeding rail updates, and triggering checks.
+      Description: Lambda Function URL serving the Fog Mode web UI and DynamoDB/SNS backend (no API Gateway).
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - "*"
+          AllowMethods:
+            - GET
+            - POST
+            - DELETE
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref TripsTable
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt AlertsTopic.TopicName
-      Events:
-        HttpApiProxy:
-          Type: HttpApi
-          Properties:
-            Path: /{proxy+}
-            Method: ANY
-        HttpApiRoot:
-          Type: HttpApi
-          Properties:
-            Path: /
-            Method: ANY
 
 Outputs:
-  ApiEndpoint:
-    Description: HTTP API endpoint URL
-    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  DashboardUrl:
+    Description: Lambda Function URL for the Fog Mode dashboard and API
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
   TripsTableName:
     Description: DynamoDB table storing trip state and delay history
     Value: !Ref TripsTable
@@ -117,5 +115,5 @@ Outputs:
     Description: SNS topic ARN for connection risk notifications
     Value: !Ref AlertsTopic
   CheckerFunctionName:
-    Description: Scheduled connection evaluator Lambda name
+    Description: EventBridge-triggered connection evaluator Lambda name
     Value: !Ref ConnectionCheckerFunction
