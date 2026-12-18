@@ -40,7 +40,9 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: fog-mode-trips
-      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
       AttributeDefinitions:
         - AttributeName: trip_id
           AttributeType: S

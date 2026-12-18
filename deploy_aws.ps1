@@ -19,9 +19,10 @@ if (-not (Get-Command sam -ErrorAction SilentlyContinue)) {
 }
 
 if (-not $Region) {
-    $Region = "us-east-1"
+    $Region = "ap-south-1"
 }
 $env:AWS_DEFAULT_REGION = $Region
+$env:SAM_CLI_TELEMETRY = "0"
 
 Write-Host "Checking AWS credentials..."
 aws sts get-caller-identity | Out-Host
