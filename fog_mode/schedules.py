@@ -1,13 +1,17 @@
-"""Indian Railways sample schedules and winter-fog demo timeline."""
+"""Indian Railways sample schedules and winter-fog demo timeline (UTC epoch minutes)."""
 
 from __future__ import annotations
 
-from .engine import parse_hhmm, record_delay_reading
+from .fog_logic import parse_hhmm, record_delay_reading
 from .models import CandidateService, LegInfo, TripRecord
 
 TRANSFER_PRESETS = {
+    "same_platform": {
+        "label": "Same platform (5 min)",
+        "p90_min": 5.0,
+    },
     "same_station": {
-        "label": "Same station / foot overbridge (12 min)",
+        "label": "Platform change / foot overbridge (12 min)",
         "p90_min": 12.0,
     },
     "luggage": {
@@ -112,35 +116,40 @@ def build_demo_trip() -> TripRecord:
         subscriber_label="commuter-sms@sns",
         active=True,
     )
-    # Seed initial +20m report at 13:25 so two steady readings give trend=0
-    record_delay_reading(trip, parse_hhmm("13:25"), 20.0)
+    # Initial +20m reading at 13:15 so two steady readings by 13:25 give trend=0
+    record_delay_reading(trip, parse_hhmm("13:15"), 20.0)
     return trip
 
 
-# Scripted steps for the 3-minute hackathon demo: SAFE -> WATCH -> AT_RISK -> RECOVERED
+# Scripted 4-step demo: SAFE -> WATCH -> AT_RISK -> RECOVERED
+# Step 2 (14:05): age 40m -> sigma 14.0m -> P(miss)=28.4% -> WATCH.
+# Step 3 (14:15): age 50m (>45m stale) & leg 2 in 25m (<30m) -> urgency override -> AT_RISK.
+# Step 4 (14:22 & 14:24): two consecutive +10m checks clear 2-check hysteresis -> RECOVERED.
 DEMO_SCRIPT_STEPS = [
     {
         "title": "1. +20m delay, fresh NTES ping (SAFE)",
-        "now": "13:35",
+        "now": "13:25",
         "new_delay": 20.0,
-        "note": "12003 Shatabdi reports +20m at 13:25 and 13:35 (trend 0). Expected NDLS arrival 14:20, ±2m range, +8m cushion before 12045 at 14:40 -> SAFE.",
+        "note": "12003 Shatabdi reports +20m at 13:15 & 13:25 (trend 0). Expected NDLS arrival 14:20, sigma 2.0m, +8m cushion -> SAFE.",
     },
     {
-        "title": "2. Fog corridor: NTES silent for 30m (WATCH)",
+        "title": "2. Fog corridor: NTES silent for 40m (WATCH)",
         "now": "14:05",
         "new_delay": None,
-        "note": "No station ping since 13:35 (age 30m -> range ±11m). Same +8m cushion now gives 23.4% miss risk -> WATCH. SNS alert fires.",
+        "note": "No station ping since 13:25 (age 40m -> sigma 14.0m). Same +8m cushion gives 28.4% miss risk -> WATCH. SNS alert fires.",
     },
     {
-        "title": "3. Still patchy at 14:15, 25m to Train 2 (AT_RISK)",
+        "title": "3. Still silent at 14:15 (>45m stale, <30m left -> AT_RISK)",
         "now": "14:15",
         "new_delay": None,
-        "note": "Still no ping (age 40m -> ±14m) with 12045 leaving NDLS in 25m -> escalates to AT_RISK and surfaces 12925/12005/22455 backups (skipping cancelled 14095).",
+        "note": "Feed 50m stale (>45m) with 12045 leaving NDLS in 25m -> urgency override escalates to AT_RISK and shows reachable backups.",
     },
     {
-        "title": "4. Train crosses Ghaziabad at +10m (RECOVERED)",
+        "title": "4. Crosses Ghaziabad at +10m, 2 checks confirm (RECOVERED)",
         "now": "14:22",
         "new_delay": 10.0,
-        "note": "Fresh ping at 14:22: 12003 made up time to +10m (expected 14:10, ±2m, +18m cushion). Drops to SAFE and sends one 'recovered' alert.",
+        "confirm_now": "14:24",
+        "confirm_delay": 10.0,
+        "note": "Two consecutive +10m pings at 14:22 & 14:24 clear 2-check hysteresis (below_count=2) -> drops to SAFE with one 'recovered' alert.",
     },
 ]

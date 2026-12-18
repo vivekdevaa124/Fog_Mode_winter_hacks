@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fog_mode.catalog import get_train_stops, load_stations, load_trains, search_stations, search_trains
-from fog_mode.engine import evaluate_trip, fmt_min, parse_hhmm, record_delay_reading
+from fog_mode.fog_logic import (
+    current_epoch_minutes,
+    evaluate_trip,
+    fmt_min,
+    parse_hhmm,
+    record_delay_reading,
+)
 from fog_mode.indian_rail import IndianRailClient
 from fog_mode.models import LegInfo, TripRecord
 from fog_mode.notifier import AlertNotifier, LocalLogNotifier, SNSNotifier
@@ -54,23 +60,41 @@ def create_trip_from_payload(payload: dict[str, Any]) -> TripRecord:
     l1 = payload["leg1"]
     l2 = payload["leg2"]
 
+    l1_dep = parse_hhmm(l1["sched_dep"]) if "sched_dep" in l1 else float(l1["sched_dep_min"])
+    l1_arr = (
+        parse_hhmm(l1["sched_arr"], after_epoch_min=l1_dep)
+        if "sched_arr" in l1
+        else float(l1["sched_arr_min"])
+    )
     leg1 = LegInfo(
         service_id=str(l1["service_id"]).strip(),
         origin=str(l1["origin"]).strip().upper(),
         destination=str(l1["destination"]).strip().upper(),
-        sched_dep_min=parse_hhmm(l1["sched_dep"]) if "sched_dep" in l1 else float(l1["sched_dep_min"]),
-        sched_arr_min=parse_hhmm(l1["sched_arr"]) if "sched_arr" in l1 else float(l1["sched_arr_min"]),
+        sched_dep_min=l1_dep,
+        sched_arr_min=l1_arr,
         platform=str(l1.get("platform", "")),
         delay_min=float(l1.get("delay_min", 0.0)),
+    )
+
+    l2_dep = (
+        parse_hhmm(l2["sched_dep"], after_epoch_min=l1_arr)
+        if "sched_dep" in l2
+        else float(l2["sched_dep_min"])
+    )
+    l2_arr = (
+        parse_hhmm(l2["sched_arr"], after_epoch_min=l2_dep)
+        if "sched_arr" in l2
+        else float(l2["sched_arr_min"])
     )
     leg2 = LegInfo(
         service_id=str(l2["service_id"]).strip(),
         origin=str(l2["origin"]).strip().upper(),
         destination=str(l2["destination"]).strip().upper(),
-        sched_dep_min=parse_hhmm(l2["sched_dep"]) if "sched_dep" in l2 else float(l2["sched_dep_min"]),
-        sched_arr_min=parse_hhmm(l2["sched_arr"]) if "sched_arr" in l2 else float(l2["sched_arr_min"]),
+        sched_dep_min=l2_dep,
+        sched_arr_min=l2_arr,
         platform=str(l2.get("platform", "")),
         delay_min=float(l2.get("delay_min", 0.0)),
+        cancelled=bool(l2.get("cancelled", False)),
     )
 
     label = payload.get("label") or f"{leg1.origin} -> {leg1.destination} -> {leg2.destination}"
@@ -85,7 +109,8 @@ def create_trip_from_payload(payload: dict[str, Any]) -> TripRecord:
     )
 
     if payload.get("initial_delay") is not None and payload.get("now"):
-        record_delay_reading(trip, parse_hhmm(payload["now"]), float(payload["initial_delay"]))
+        now_ep = parse_hhmm(payload["now"], after_epoch_min=l1_arr - 240.0)
+        record_delay_reading(trip, now_ep, float(payload["initial_delay"]))
 
     return trip
 
@@ -111,7 +136,7 @@ class FogModeRouter:
             else LocalLogNotifier()
         )
         self.rail_client = rail_client or IndianRailClient()
-        self.now_min: float = parse_hhmm("13:35")
+        self.now_min: float = parse_hhmm("13:25")
         self.history: list[dict[str, Any]] = []
         self.alert_log: list[dict[str, Any]] = []
         self.last_live_feed: Optional[dict[str, Any]] = None
@@ -152,7 +177,7 @@ class FogModeRouter:
 
         demo_trip = build_demo_trip()
         self.store.save_trip(demo_trip)
-        self.now_min = parse_hhmm("13:35")
+        self.now_min = parse_hhmm("13:25")
         cycle = run_check_cycle(
             now_min=self.now_min,
             trip_id=demo_trip.trip_id,
@@ -161,7 +186,7 @@ class FogModeRouter:
             notifier=self.notifier,
             use_live_api=False,
         )
-        self._append_history("Walkthrough started (13:35, +20m delay)", cycle)
+        self._append_history("Walkthrough started (13:25, +20m delay)", cycle)
         return cycle
 
     def get_state_payload(self) -> dict[str, Any]:
@@ -281,6 +306,24 @@ class FogModeRouter:
                     use_live_api=False,
                 )
                 self._append_history(step["title"], cycle)
+
+                if step.get("confirm_now"):
+                    confirm_now = parse_hhmm(step["confirm_now"])
+                    self.now_min = confirm_now
+                    c_updates = (
+                        {demo_trip.trip_id: step["confirm_delay"]}
+                        if step.get("confirm_delay") is not None
+                        else None
+                    )
+                    cycle2 = run_check_cycle(
+                        now_min=confirm_now,
+                        trip_id=demo_trip.trip_id,
+                        feed_updates=c_updates,
+                        store=self.store,
+                        notifier=self.notifier,
+                        use_live_api=False,
+                    )
+                    self._append_history(f"{step['title']} (2nd check)", cycle2)
             return 200, self.get_state_payload()
 
         if method == "POST" and clean_path == "/clock/advance":
@@ -325,8 +368,7 @@ class FogModeRouter:
                 }
 
             if data.get("use_ist_now", True):
-                ist_now = datetime.now(IST)
-                self.now_min = float(ist_now.hour * 60 + ist_now.minute)
+                self.now_min = current_epoch_minutes()
 
             live = self.rail_client.get_live_status(trip.leg1.service_id)
             self.last_live_feed = {
@@ -425,7 +467,7 @@ class FogModeRouter:
             except (KeyError, ValueError, TypeError) as exc:
                 return 400, {"error": f"Invalid trip payload: {exc}"}
             if "now" in data and data["now"]:
-                self.now_min = parse_hhmm(data["now"])
+                self.now_min = parse_hhmm(data["now"], after_epoch_min=trip.leg1.sched_arr_min - 240.0)
             self.store.save_trip(trip)
             cycle = run_check_cycle(
                 now_min=self.now_min,
@@ -445,14 +487,20 @@ class FogModeRouter:
                 return 200, {"deleted": trip_id}
 
             if method == "POST" and len(parts) == 3 and parts[2] == "feed":
-                if "now" in data and data["now"]:
-                    self.now_min = parse_hhmm(data["now"])
                 trip = self.store.get_trip(trip_id)
                 if not trip:
                     return 404, {"error": f"Trip {trip_id!r} not found"}
+                if "now" in data and data["now"]:
+                    self.now_min = parse_hhmm(data["now"], after_epoch_min=trip.leg1.sched_arr_min - 240.0)
 
+                dirty = False
                 if "leg2_delay_min" in data and data["leg2_delay_min"] is not None:
                     trip.leg2.delay_min = float(data["leg2_delay_min"])
+                    dirty = True
+                if "leg2_cancelled" in data and data["leg2_cancelled"] is not None:
+                    trip.leg2.cancelled = bool(data["leg2_cancelled"])
+                    dirty = True
+                if dirty:
                     self.store.save_trip(trip)
 
                 updates = None

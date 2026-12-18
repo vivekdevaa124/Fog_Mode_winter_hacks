@@ -4,21 +4,19 @@ Missed-connection monitor for two-train journeys when live rail feeds go patchy.
 
 Instead of stacking fixed buffers (which either cry wolf on minor delays or fail silently when feeds stall), Fog Mode models arrival uncertainty as a normal distribution whose spread grows continuously with feed staleness, then computes `P(miss)` against a high-percentile (p90) platform transfer time.
 
-## How the model works
+## How the model works (Steps 0–12)
 
-- **Projected ETA**: `projected_delay = last_delay + min(15, max(0, trend) * age)` using the slope of the last 2-3 delay readings.
-- **Continuous uncertainty**: `sigma = min(20, 2 + 0.3 * age)` minutes (`sigma = 15` with a `0`m prior if no delay has been reported yet).
-- **Transfer time**: uses `platform_change_p90` (12m same-station, 20m with luggage) rather than an average walk time.
-- **Miss probability**: `margin = (leg2_sched_dep + leg2_delay) - (eta + transfer_p90)` and `P(miss) = 1 - Phi(margin / sigma)`.
-- **States & urgency**:
-  - `SAFE`: `P(miss) < 0.15`
-  - `WATCH`: `0.15 <= P(miss) < 0.50`
-  - `AT_RISK`: `P(miss) >= 0.50`
-  - Stale urgency override: if the feed is stale (`age >= 25m` or missing) and leg 2 departs in `< 30m`, escalate one level.
-- **Hysteresis & alerting**:
-  - Alert on worsening (`SAFE -> WATCH -> AT_RISK`), on a further `>= 10m` slip while `AT_RISK`, and once with a `RECOVERED` message when `AT_RISK` drops back to `WATCH` or `SAFE`.
-  - Downgrades require clearing a hysteresis band (`P < 0.10` for `WATCH -> SAFE`, `P < 0.40` for `AT_RISK -> WATCH`) or 2 consecutive checks below threshold.
-- **Fallback trains**: non-cancelled departures with `dep >= eta + transfer_p90 + 1*sigma` (including earlier services if still catchable), ranked and labeled `comfortable`, `good`, or `tight`.
+Implemented in [`fog_mode/fog_logic.py`](fog_mode/fog_logic.py) using **timezone-aware UTC epoch minutes** so midnight crossings (`23:50 -> 00:10`) are exact:
+
+- **Step 1 (Freshness)**: `age = now - last_update` (flags `ts_missing` when no timestamp exists).
+- **Step 2 (Trend)**: slope `(delay_last - delay_first) / (t_last - t_first)` over the last 2–3 readings, floored at `0`.
+- **Step 3 (Projected ETA)**: `extra = min(15, trend * min(age, 30))`, `eta = leg1_sched_arr + last_delay + extra`.
+- **Step 4 (Uncertainty)**: `sigma = min(20, 2 + 0.3 * age)` (`15` if delay missing, `20` if timestamp missing).
+- **Step 5 (Margin)**: `margin = (leg2_sched_dep + leg2_delay) - (eta + transfer_p90)` (`transfer_p90`: `5`m same platform, `12`m platform change, `20`m+ with luggage).
+- **Step 6–7 (Miss Probability & State)**: `P(miss) = 1 - Phi(margin / sigma)` (or `1.0` if `leg2_cancelled`), mapping to `SAFE` (`<15%`), `WATCH` (`15–50%`), `AT_RISK` (`>=50%`).
+- **Step 8 (Urgency override)**: if stale (`age > 45m` or missing) and Leg 2 departs in `< 30m`, escalate one level; if `> 2h` away, don't alert on staleness alone.
+- **Step 9–10 (Hysteresis & Alerts)**: downgrades require `P < 0.40` (`AT_RISK -> WATCH`) or `P < 0.10` (`WATCH -> SAFE`) for `below_count = 2` consecutive checks; alerts fire on worsening, `>= 10m` slip while `AT_RISK`, or once on `RECOVERED` from `AT_RISK`.
+- **Step 11–12 (Fallbacks & DynamoDB)**: surfaces top 2–3 non-cancelled departures `>= eta + transfer_p90 + sigma` labeled `comfortable` (`> 1*sigma` above earliest) or `tight`, and persists `current_state`, `below_count`, `last_alerted_state`, `last_alerted_eta`, `last_delay`, `last_update`, and `prev_delay` in DynamoDB.
 
 ## Live Indian Railways API
 

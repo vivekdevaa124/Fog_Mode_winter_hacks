@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
-from fog_mode.engine import parse_hhmm
+from fog_mode.fog_logic import parse_hhmm
 from fog_mode.notifier import LocalLogNotifier
 from fog_mode.schedules import DEMO_SCRIPT_STEPS, build_demo_trip
 from fog_mode.store import LocalJsonStore
 from lambdas.check_connections import run_check_cycle
+
+
+def _print_step(title: str, note: str, res: dict) -> None:
+    print(f"\n[{title}]")
+    print(f"  {note}")
+    print(
+        f"  now={res['now']}  delay={res['delay_known']}m  age={res['age_min']}m  "
+        f"sigma={res['sigma_min']}m  ETA={res['eta']}  margin={res['margin_min']:+}m  "
+        f"P(miss)={res['p_miss']:.1%}  below={res['below_count']}/2 -> {res['state']}"
+    )
+
+    if res["alert_sent"]:
+        print("  SNS Alert published:")
+        for line in res["alert_sent"]["Message"].splitlines():
+            print(f"    | {line}")
+    else:
+        print("  No alert sent.")
+
+    if res["state"] != "SAFE" and res["fallbacks"]:
+        print("  Top fallback services (>= ETA + transfer + sigma):")
+        for fb in res["fallbacks"]:
+            print(
+                f"    * {fb['service_id']} dep {fb['dep']} (Plat {fb['platform']}) "
+                f"[{fb['confidence']}, {fb['catch_prob']:.0%} catch]"
+            )
 
 
 def main() -> None:
@@ -28,30 +53,26 @@ def main() -> None:
             feed_updates=updates,
             store=store,
             notifier=notifier,
+            use_live_api=False,
         )
-        res = cycle["results"][0]
-        print(f"\n[{step['title']}]")
-        print(f"  {step['note']}")
-        print(
-            f"  now={res['now']}  delay={res['delay_known']}m  age={res['age_min']}m  "
-            f"sigma={res['sigma_min']}m  ETA={res['eta']}  margin={res['margin_min']:+}m  "
-            f"P(miss)={res['p_miss']:.1%}  -> {res['state']}"
-        )
+        _print_step(step["title"], step["note"], cycle["results"][0])
 
-        if res["alert_sent"]:
-            print("  SNS Alert published:")
-            for line in res["alert_sent"]["Message"].splitlines():
-                print(f"    | {line}")
-        else:
-            print("  No alert sent (no state transition).")
-
-        if res["state"] != "SAFE" and res["fallbacks"]:
-            print("  Top fallback services (>= ETA + transfer + 1*sigma):")
-            for fb in res["fallbacks"]:
-                print(
-                    f"    * {fb['service_id']} dep {fb['dep']} (Plat {fb['platform']}) "
-                    f"[{fb['confidence']}, {fb['catch_prob']:.0%} catch]"
-                )
+        if step.get("confirm_now"):
+            c_now = parse_hhmm(step["confirm_now"])
+            c_updates = (
+                {trip.trip_id: step["confirm_delay"]}
+                if step.get("confirm_delay") is not None
+                else None
+            )
+            cycle2 = run_check_cycle(
+                now_min=c_now,
+                trip_id=trip.trip_id,
+                feed_updates=c_updates,
+                store=store,
+                notifier=notifier,
+                use_live_api=False,
+            )
+            _print_step(f"{step['title']} (2nd check)", "Confirming hysteresis below_count=2/2.", cycle2["results"][0])
 
     print("\n" + "-" * 78)
     print(f"Total SNS alerts sent: {len(notifier.sent)}")

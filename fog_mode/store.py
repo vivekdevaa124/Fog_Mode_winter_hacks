@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from .engine import fmt_min
+from .fog_logic import fmt_min
 from .models import DelayReading, LegInfo, RiskState, TripRecord
 
 
@@ -62,7 +62,8 @@ def trip_to_item(trip: TripRecord) -> dict[str, Any]:
             {"timestamp_min": r.timestamp_min, "delay_min": r.delay_min} for r in trip.readings
         ],
         "current_state": trip.current_state.value,
-        "downgrade_streak": trip.downgrade_streak,
+        "below_count": trip.below_count,
+        "downgrade_streak": trip.below_count,
         "last_p_miss": trip.last_p_miss,
         "last_checked_min": trip.last_checked_min,
     }
@@ -112,7 +113,7 @@ def item_to_trip(item: dict[str, Any]) -> TripRecord:
         last_alerted_state=RiskState(last_alerted_raw) if last_alerted_raw else None,
         last_alerted_eta_min=_opt_float(item.get("last_alerted_eta_min")),
         current_state=RiskState(item.get("current_state", "SAFE")),
-        downgrade_streak=int(item.get("downgrade_streak", 0)),
+        below_count=int(item.get("below_count", item.get("downgrade_streak", 0))),
         last_p_miss=_opt_float(item.get("last_p_miss")),
         last_checked_min=_opt_float(item.get("last_checked_min")),
     )

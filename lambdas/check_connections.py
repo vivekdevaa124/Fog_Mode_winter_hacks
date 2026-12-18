@@ -7,19 +7,19 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fog_mode.engine import evaluate_trip, fmt_min, parse_hhmm, record_delay_reading
+from fog_mode.fog_logic import (
+    current_epoch_minutes,
+    evaluate_trip,
+    fmt_min,
+    parse_hhmm,
+    record_delay_reading,
+)
 from fog_mode.indian_rail import IndianRailClient
 from fog_mode.notifier import AlertNotifier, LocalLogNotifier, SNSNotifier
 from fog_mode.schedules import sample_fallback_board
 from fog_mode.store import DynamoDBStore, LocalJsonStore, TripStore
 
-IST = timezone(timedelta(hours=5, minutes=30))
 LIVE_POLL_WINDOW_MIN = 180.0  # Only call external live API within 3h of Leg 2 departure
-
-
-def _current_ist_minutes() -> float:
-    now = datetime.now(IST)
-    return float(now.hour * 60 + now.minute + now.second / 60.0)
 
 
 def _resolve_store(store: Optional[TripStore]) -> TripStore:
@@ -46,6 +46,7 @@ def serialize_result(res: Any) -> dict[str, Any]:
         "now": fmt_min(res.now_min),
         "now_min": res.now_min,
         "delay_known": res.delay_known,
+        "ts_missing": res.ts_missing,
         "age_min": res.age_min,
         "trend_per_min": res.trend_per_min,
         "projected_delay_min": res.projected_delay_min,
@@ -55,12 +56,14 @@ def serialize_result(res: Any) -> dict[str, Any]:
         "transfer_p90_min": res.transfer_p90_min,
         "leg2_dep": fmt_min(res.leg2_dep_eff_min),
         "leg2_dep_min": res.leg2_dep_eff_min,
+        "leg2_cancelled": res.leg2_cancelled,
         "margin_min": res.margin_min,
         "p_miss": res.p_miss,
         "raw_state": res.raw_state.value,
         "escalated_by_urgency": res.escalated_by_urgency,
         "state": res.next_state.value,
-        "downgrade_streak": res.downgrade_streak,
+        "below_count": res.below_count,
+        "downgrade_streak": res.below_count,
         "reason": res.reason,
         "fallbacks": [
             {
@@ -87,7 +90,7 @@ def run_check_cycle(
     active_store = _resolve_store(store)
     active_notifier = _resolve_notifier(notifier)
     client = rail_client or IndianRailClient()
-    check_now = _current_ist_minutes() if now_min is None else float(now_min)
+    check_now = current_epoch_minutes() if now_min is None else float(now_min)
     updates = feed_updates or {}
 
     if trip_id:

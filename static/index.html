@@ -183,9 +183,13 @@
                 <input type="number" id="input-leg2-delay" class="mono" step="1" value="0" />
               </label>
             </div>
-            <div class="btn-row">
+            <div class="btn-row" style="align-items: center;">
               <button class="btn btn-primary" type="submit">Update &amp; check</button>
               <button class="btn btn-ghost" id="missing-feed-btn" type="button">Clear live data</button>
+              <label class="auto-poll-toggle" style="margin-left:auto;">
+                <input type="checkbox" id="input-leg2-cancelled" />
+                <span>Train 2 cancelled</span>
+              </label>
             </div>
           </form>
         </section>
@@ -283,7 +287,8 @@
             <label>
               <span>Station transfer / walk time</span>
               <select name="transfer_p90">
-                <option value="12">Same station / FOB (12 min)</option>
+                <option value="5">Same platform (5 min)</option>
+                <option value="12" selected>Platform change / FOB (12 min)</option>
                 <option value="20">Large junction + luggage (20 min)</option>
                 <option value="35">Nearby terminal e.g. NDLS-ANVT (35 min)</option>
               </select>

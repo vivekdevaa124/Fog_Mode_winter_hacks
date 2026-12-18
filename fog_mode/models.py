@@ -1,4 +1,4 @@
-"""Core domain models for Fog Mode."""
+"""Core domain models for Fog Mode (timezone-aware UTC epoch minutes)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class RiskState(str, Enum):
 
 @dataclass
 class DelayReading:
-    timestamp_min: float
+    timestamp_min: float  # UTC epoch minutes
     delay_min: float
 
 
@@ -33,8 +33,8 @@ class LegInfo:
     service_id: str
     origin: str
     destination: str
-    sched_dep_min: float
-    sched_arr_min: float
+    sched_dep_min: float  # UTC epoch minutes
+    sched_arr_min: float  # UTC epoch minutes
     platform: str = ""
     delay_min: float = 0.0
     cancelled: bool = False
@@ -45,8 +45,8 @@ class CandidateService:
     service_id: str
     origin: str
     destination: str
-    sched_dep_min: float
-    sched_arr_min: float
+    sched_dep_min: float  # UTC epoch minutes
+    sched_arr_min: float  # UTC epoch minutes
     platform: str = ""
     delay_min: float = 0.0
     cancelled: bool = False
@@ -67,7 +67,7 @@ class FallbackOption:
     slack_min: float
     z_score: float
     catch_prob: float
-    confidence: str  # "comfortable" | "good" | "tight"
+    confidence: str  # "comfortable" | "tight"
 
 
 @dataclass
@@ -77,7 +77,7 @@ class TripRecord:
     leg1: LegInfo
     leg2: LegInfo
     transfer_p90_min: float = 12.0
-    subscriber_label: str = "commuter@example.com"
+    subscriber_label: str = "commuter@sns"
     active: bool = True
 
     # Feed state (stored in DynamoDB)
@@ -91,9 +91,17 @@ class TripRecord:
     last_alerted_state: Optional[RiskState] = None
     last_alerted_eta_min: Optional[float] = None
     current_state: RiskState = RiskState.SAFE
-    downgrade_streak: int = 0
+    below_count: int = 0
     last_p_miss: Optional[float] = None
     last_checked_min: Optional[float] = None
+
+    @property
+    def downgrade_streak(self) -> int:
+        return self.below_count
+
+    @downgrade_streak.setter
+    def downgrade_streak(self, value: int) -> None:
+        self.below_count = value
 
 
 @dataclass
@@ -116,6 +124,7 @@ class EvaluationResult:
     trip_id: str
     now_min: float
     delay_known: Optional[float]
+    ts_missing: bool
     age_min: float
     trend_per_min: float
     projected_delay_min: float
@@ -123,12 +132,17 @@ class EvaluationResult:
     sigma_min: float
     transfer_p90_min: float
     leg2_dep_eff_min: float
+    leg2_cancelled: bool
     margin_min: float
     p_miss: float
     raw_state: RiskState
     escalated_by_urgency: bool
     next_state: RiskState
-    downgrade_streak: int
+    below_count: int
     fallbacks: list[FallbackOption]
     alert: Optional[AlertEvent] = None
     reason: str = ""
+
+    @property
+    def downgrade_streak(self) -> int:
+        return self.below_count

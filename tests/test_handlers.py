@@ -48,7 +48,7 @@ class HandlerTests(unittest.TestCase):
 
         states = []
         for step in DEMO_SCRIPT_STEPS:
-            from fog_mode.engine import parse_hhmm
+            from fog_mode.fog_logic import parse_hhmm
 
             updates = {trip.trip_id: step["new_delay"]} if step["new_delay"] is not None else None
             cycle = run_check_cycle(
@@ -57,7 +57,22 @@ class HandlerTests(unittest.TestCase):
                 feed_updates=updates,
                 store=store,
                 notifier=notifier,
+                use_live_api=False,
             )
+            if step.get("confirm_now"):
+                c_updates = (
+                    {trip.trip_id: step["confirm_delay"]}
+                    if step.get("confirm_delay") is not None
+                    else None
+                )
+                cycle = run_check_cycle(
+                    now_min=parse_hhmm(step["confirm_now"]),
+                    trip_id=trip.trip_id,
+                    feed_updates=c_updates,
+                    store=store,
+                    notifier=notifier,
+                    use_live_api=False,
+                )
             states.append(cycle["results"][0]["state"])
 
         self.assertEqual(states, ["SAFE", "WATCH", "AT_RISK", "SAFE"])
@@ -68,7 +83,8 @@ class HandlerTests(unittest.TestCase):
         self.assertIsNotNone(saved)
         self.assertEqual(saved.last_alerted_state.value, "SAFE")
         self.assertEqual(saved.last_delay, 10.0)
-        self.assertEqual(saved.prev_delay, 20.0)
+        self.assertEqual(saved.prev_delay, 10.0)
+        self.assertEqual(saved.below_count, 0)
 
     def test_dynamodb_and_sns_adapters_roundtrip(self) -> None:
         from fog_mode.engine import parse_hhmm
@@ -83,26 +99,28 @@ class HandlerTests(unittest.TestCase):
         trip = build_demo_trip()
         store.save_trip(trip)
 
-        # Force WATCH at 14:05 after a 13:35 +20m ping
+        # Force WATCH at 14:05 after a 13:25 +20m ping (age=40m -> sigma=14m)
         run_check_cycle(
-            now_min=parse_hhmm("13:35"),
+            now_min=parse_hhmm("13:25"),
             trip_id=trip.trip_id,
             feed_updates={trip.trip_id: 20.0},
             store=store,
             notifier=notifier,
+            use_live_api=False,
         )
         cycle = run_check_cycle(
             now_min=parse_hhmm("14:05"),
             trip_id=trip.trip_id,
             store=store,
             notifier=notifier,
+            use_live_api=False,
         )
 
         self.assertEqual(cycle["results"][0]["state"], "WATCH")
         self.assertEqual(len(fake_sns.published), 1)
         stored_item = fake_table.items[trip.trip_id]
         self.assertEqual(stored_item["last_alerted_state"], "WATCH")
-        self.assertEqual(stored_item["last_update"], "13:35")
+        self.assertEqual(stored_item["last_update"], "13:25")
 
     def test_api_create_update_and_delete(self) -> None:
         store = LocalJsonStore()
@@ -128,7 +146,7 @@ class HandlerTests(unittest.TestCase):
                     "sched_arr": "15:36",
                 },
                 "transfer_p90_min": 12,
-                "now": "13:35",
+                "now": "13:25",
                 "initial_delay": 20,
             },
             store=store,

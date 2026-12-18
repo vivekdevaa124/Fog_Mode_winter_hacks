@@ -14,16 +14,16 @@
       subtitle: "12003 +20m late -> On track",
     },
     {
-      title: "2. Fog corridor (30m gap)",
+      title: "2. Fog corridor (40m gap)",
       subtitle: "Updates stop -> Watch",
     },
     {
-      title: "3. 25m to Train 2 at NDLS",
-      subtitle: "Still silent -> High risk + backups",
+      title: "3. 25m left, >45m stale",
+      subtitle: "Urgency -> High risk + backups",
     },
     {
       title: "4. Crosses Ghaziabad (+10m)",
-      subtitle: "Fresh ping -> Recovered!",
+      subtitle: "2 checks confirm -> Recovered!",
     },
   ];
 
@@ -350,7 +350,10 @@
     const etaStr = fmtMin(ev.eta_min);
     const walkStr = `${Math.round(ev.transfer_p90_min)} min`;
 
-    if (ev.delay_known === null) {
+    if (ev.leg2_cancelled) {
+      return `Your connecting train is marked CANCELLED, so this connection is impossible regardless of Train 1's arrival time. Check the backup trains below.`;
+    }
+    if (ev.ts_missing || ev.delay_known === null) {
       return `No live updates have arrived for your first train yet, so we allow a wide ±${Math.round(ev.sigma_min)} min buffer around its scheduled ${etaStr} arrival.`;
     }
     if (ev.escalated_by_urgency) {
@@ -641,12 +644,17 @@
 
     $("input-delay").value = trip.last_delay !== null ? trip.last_delay : "";
     $("input-leg2-delay").value = trip.leg2.delay_min || 0;
+    if ($("input-leg2-cancelled")) {
+      $("input-leg2-cancelled").checked = Boolean(trip.leg2.cancelled);
+    }
 
     renderTimeline(ev);
     renderDistributionChart(ev);
 
     const fbEl = $("fallbacks-list");
-    if (!ev.fallbacks || ev.fallbacks.length === 0) {
+    if (ev.state === "SAFE") {
+      fbEl.innerHTML = `<div class="muted small">You're on track for your booked Train 2 — backup trains appear automatically if risk rises to Watch or At Risk.</div>`;
+    } else if (!ev.fallbacks || ev.fallbacks.length === 0) {
       fbEl.innerHTML = `<div class="muted small">No later departures leave after ${fmtMin(ev.eta_min + ev.transfer_p90_min + ev.sigma_min)} today.</div>`;
     } else {
       fbEl.innerHTML = ev.fallbacks
@@ -730,7 +738,7 @@
       ["last_delay", trip.last_delay !== null ? `${trip.last_delay}m` : "null"],
       ["last_update", trip.last_update ?? "null"],
       ["prev_delay", trip.prev_delay !== null ? `${trip.prev_delay}m` : "null"],
-      ["downgrade_streak", String(trip.downgrade_streak)],
+      ["below_count", String(trip.below_count ?? trip.downgrade_streak ?? 0)],
       ["last_p_miss", trip.last_p_miss !== null ? `${(trip.last_p_miss * 100).toFixed(1)}%` : "null"],
       ["trip_id", trip.trip_id],
     ];
@@ -826,6 +834,7 @@
           now: $("input-now").value.trim(),
           delay_min: delayRaw === "" ? null : Number(delayRaw),
           leg2_delay_min: leg2Raw === "" ? 0 : Number(leg2Raw),
+          leg2_cancelled: $("input-leg2-cancelled") ? $("input-leg2-cancelled").checked : false,
         }),
       });
       render();

@@ -85,9 +85,9 @@ class IndianRailTests(unittest.TestCase):
         trip = build_demo_trip()
         store.save_trip(trip)
 
-        # Seed 13:35 reading, then simulate an API timeout at 14:05 -> age stays 30m -> WATCH
+        # Seed 13:25 reading, then simulate an API timeout at 14:05 -> age stays 40m -> WATCH
         run_check_cycle(
-            now_min=parse_hhmm("13:35"),
+            now_min=parse_hhmm("13:25"),
             trip_id=trip.trip_id,
             feed_updates={trip.trip_id: 20.0},
             store=store,
@@ -104,7 +104,7 @@ class IndianRailTests(unittest.TestCase):
         )
         res = cycle["results"][0]
         self.assertEqual(res["state"], "WATCH")
-        self.assertEqual(res["age_min"], 30.0)
+        self.assertEqual(res["age_min"], 40.0)
         self.assertFalse(res["live_feed"]["raw_ok"])
 
     def test_all_india_station_and_train_catalog(self) -> None:
