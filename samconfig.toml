@@ -1,0 +1,10 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "fog-mode"
+resolve_s3 = true
+s3_prefix = "fog-mode"
+confirm_changeset = false
+capabilities = "CAPABILITY_IAM"
+disable_rollback = true
+parameter_overrides = "AlertEmail=\"nairv09072005@gmail.com\""
